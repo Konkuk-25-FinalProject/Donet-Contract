@@ -8,7 +8,10 @@
     "test": "hardhat test",
     "deploy": "hardhat run scripts/deploy.js",
     "deploy:localhost": "hardhat run scripts/deploy.js --network localhost",
-    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia"
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
+    "upgrade": "hardhat run scripts/upgrade.js",
+    "upgrade:sepolia": "hardhat run scripts/upgrade.js --network sepolia",
+    "validate-upgrade": "hardhat run scripts/validate-upgrade.js"
   },
   "keywords": ["blockchain", "donation", "smart-contract", "hardhat"],
   "author": "",
@@ -19,6 +22,8 @@
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.0.1",
+    "@openzeppelin/contracts-upgradeable": "^5.0.1",
+    "@openzeppelin/hardhat-upgrades": "^3.0.0",
     "dotenv": "^16.3.1"
   }
 }

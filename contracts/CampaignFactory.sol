@@ -2,15 +2,17 @@
 pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/proxy/Clones.sol";
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "./Campaign.sol";
 
 /**
  * @title CampaignFactory
- * @dev 캠페인 생성 및 관리 팩토리 컨트랙트
+ * @dev 캠페인 생성 및 관리 팩토리 컨트랙트 (UUPS Upgradeable)
  * @notice EIP-1167 클론 패턴을 사용하여 가스 효율적으로 캠페인 생성
  */
-contract CampaignFactory is Ownable {
+contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     using Clones for address;
 
     // ========== 상태 변수 ==========
@@ -30,6 +32,9 @@ contract CampaignFactory is Ownable {
     // 수혜자별 캠페인 목록
     mapping(address => address[]) public campaignsByBeneficiary;
 
+    // ========== 저장소 갭 (향후 업그레이드를 위한 공간 확보) ==========
+    uint256[44] private __gap;
+
     // ========== 이벤트 ==========
     event CampaignCreated(
         uint256 indexed campaignId,
@@ -40,6 +45,7 @@ contract CampaignFactory is Ownable {
         address acceptedToken,
         uint256 timestamp
     );
+    event CampaignImplementationUpdated(address oldImplementation, address newImplementation);
     event PlatformFeeRateUpdated(uint256 oldRate, uint256 newRate);
     event PlatformFeeRecipientUpdated(address oldRecipient, address newRecipient);
     event TokenAllowanceUpdated(address indexed token, bool allowed);
@@ -49,19 +55,28 @@ contract CampaignFactory is Ownable {
     error CampaignAlreadyExists();
     error InvalidFeeRate();
     error InvalidRecipient();
+    error InvalidImplementation();
 
-    // ========== 생성자 ==========
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
+
+    // ========== 초기화 ==========
     /**
-     * @dev 팩토리 초기화
+     * @dev 팩토리 초기화 (프록시 배포 시 호출)
      * @param _platformFeeRate 초기 플랫폼 수수료율
      * @param _platformFeeRecipient 플랫폼 수수료 수령 주소
      */
-    constructor(
+    function initialize(
         uint256 _platformFeeRate,
         address _platformFeeRecipient
-    ) Ownable(msg.sender) {
+    ) external initializer {
         if (_platformFeeRate > 1000) revert InvalidFeeRate(); // 최대 10%
         if (_platformFeeRecipient == address(0)) revert InvalidRecipient();
+
+        __Ownable_init(msg.sender);
+        __UUPSUpgradeable_init();
 
         // Campaign 구현체 배포
         campaignImplementation = address(new Campaign());
@@ -129,6 +144,19 @@ contract CampaignFactory is Ownable {
 
     // ========== 관리자 함수 ==========
     /**
+     * @dev Campaign 구현체 주소 업데이트 (새로운 버전 배포 시)
+     * @param newImplementation 새로운 구현체 주소
+     */
+    function updateCampaignImplementation(address newImplementation) external onlyOwner {
+        if (newImplementation == address(0)) revert InvalidImplementation();
+        
+        address oldImplementation = campaignImplementation;
+        campaignImplementation = newImplementation;
+        
+        emit CampaignImplementationUpdated(oldImplementation, newImplementation);
+    }
+
+    /**
      * @dev 플랫폼 수수료율 업데이트
      * @param newRate 새로운 수수료율 (basis points)
      */
@@ -180,6 +208,12 @@ contract CampaignFactory is Ownable {
             emit TokenAllowanceUpdated(tokens[i], allowed[i]);
         }
     }
+
+    // ========== UUPS 업그레이드 권한 ==========
+    /**
+     * @dev UUPS 업그레이드 권한 체크 (오직 owner만 업그레이드 가능)
+     */
+    function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
 
     // ========== 조회 함수 ==========
     /**
@@ -266,5 +300,11 @@ contract CampaignFactory is Ownable {
             campaign.canPayout()
         );
     }
-}
 
+    /**
+     * @dev 버전 정보 조회 (업그레이드 추적용)
+     */
+    function version() external pure returns (string memory) {
+        return "1.0.0";
+    }
+}

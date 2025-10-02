@@ -15,9 +15,9 @@ async function main() {
   }
 
   const deploymentInfo = JSON.parse(fs.readFileSync(deploymentFile, "utf8"));
-  const factoryAddress = deploymentInfo.contracts.CampaignFactory;
+  const factoryAddress = deploymentInfo.contracts.CampaignFactoryProxy;
 
-  console.log("🏭 Factory 주소:", factoryAddress);
+  console.log("🏭 Factory 프록시 주소:", factoryAddress);
   console.log("");
 
   // Factory 컨트랙트 연결

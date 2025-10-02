@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title Campaign
- * @dev 개별 기부 캠페인 컨트랙트 (클론으로 배포됨)
+ * @dev 개별 기부 캠페인 컨트랙트 (Upgradeable)
  * @notice 목표 금액 달성 시 수혜자에게 자동 송금, 실패 시 환불 가능
  */
-contract Campaign is ReentrancyGuard {
+contract Campaign is Initializable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
 
     // ========== 상태 변수 ==========
@@ -20,12 +21,14 @@ contract Campaign is ReentrancyGuard {
     uint256 public raised;               // 모금된 금액
     address public acceptedToken;        // 허용 토큰 주소 (address(0)이면 ETH)
     bool public paidOut;                 // 출금 완료 여부
-    bool public initialized;             // 초기화 완료 여부
     uint256 public platformFeeRate;      // 플랫폼 수수료율 (basis points, 예: 250 = 2.5%)
     address public platformFeeRecipient; // 플랫폼 수수료 수령 주소
 
     // 환불을 위한 기부자별 기부 금액 추적
     mapping(address => uint256) public contributions;
+
+    // ========== 저장소 갭 (향후 업그레이드를 위한 공간 확보) ==========
+    uint256[42] private __gap;
 
     // ========== 이벤트 ==========
     event Donated(address indexed donor, uint256 amount, uint256 timestamp);
@@ -34,8 +37,6 @@ contract Campaign is ReentrancyGuard {
     event Refunded(address indexed donor, uint256 amount, uint256 timestamp);
 
     // ========== 에러 정의 ==========
-    error AlreadyInitialized();
-    error NotInitialized();
     error DeadlinePassed();
     error GoalNotReached();
     error GoalAlreadyReached();
@@ -47,9 +48,14 @@ contract Campaign is ReentrancyGuard {
     error InvalidBeneficiary();
     error InvalidGoal();
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
+
     // ========== 초기화 ==========
     /**
-     * @dev 클론 패턴을 위한 초기화 함수 (constructor 대신 사용)
+     * @dev 클론 패턴을 위한 초기화 함수
      * @param _beneficiary 수혜자 주소
      * @param _goal 목표 금액
      * @param _deadline 마감 시간 (0이면 무기한)
@@ -64,10 +70,11 @@ contract Campaign is ReentrancyGuard {
         address _acceptedToken,
         uint256 _platformFeeRate,
         address _platformFeeRecipient
-    ) external {
-        if (initialized) revert AlreadyInitialized();
+    ) external initializer {
         if (_beneficiary == address(0)) revert InvalidBeneficiary();
         if (_goal == 0) revert InvalidGoal();
+
+        __ReentrancyGuard_init();
 
         beneficiary = _beneficiary;
         goal = _goal;
@@ -75,7 +82,6 @@ contract Campaign is ReentrancyGuard {
         acceptedToken = _acceptedToken;
         platformFeeRate = _platformFeeRate;
         platformFeeRecipient = _platformFeeRecipient;
-        initialized = true;
     }
 
     // ========== 기부 함수 ==========
@@ -83,7 +89,6 @@ contract Campaign is ReentrancyGuard {
      * @dev 네이티브 토큰(ETH) 기부
      */
     function donateNative() external payable nonReentrant {
-        if (!initialized) revert NotInitialized();
         if (acceptedToken != address(0)) revert InvalidToken();
         if (msg.value == 0) revert ZeroAmount();
         if (deadline != 0 && block.timestamp > deadline) revert DeadlinePassed();
@@ -105,7 +110,6 @@ contract Campaign is ReentrancyGuard {
      * @param amount 기부 금액
      */
     function donate(uint256 amount) external nonReentrant {
-        if (!initialized) revert NotInitialized();
         if (acceptedToken == address(0)) revert InvalidToken();
         if (amount == 0) revert ZeroAmount();
         if (deadline != 0 && block.timestamp > deadline) revert DeadlinePassed();
@@ -130,7 +134,6 @@ contract Campaign is ReentrancyGuard {
      * @dev 목표 달성 시 수혜자에게 송금 (누구나 호출 가능 - Pull over Push 패턴)
      */
     function payout() external nonReentrant {
-        if (!initialized) revert NotInitialized();
         if (paidOut) revert AlreadyPaidOut();
         if (raised < goal) revert GoalNotReached();
 
@@ -168,7 +171,6 @@ contract Campaign is ReentrancyGuard {
      * @dev 마감 실패 시 기부자가 환불 요청 (Pull 패턴)
      */
     function refund() external nonReentrant {
-        if (!initialized) revert NotInitialized();
         if (paidOut) revert AlreadyPaidOut();
         if (deadline == 0 || block.timestamp <= deadline) revert DeadlinePassed();
         if (raised >= goal) revert GoalAlreadyReached();
@@ -223,7 +225,7 @@ contract Campaign is ReentrancyGuard {
      * @dev 환불 가능 여부 확인
      */
     function canRefund() external view returns (bool) {
-        if (!initialized || paidOut) return false;
+        if (paidOut) return false;
         if (deadline == 0) return false;
         if (block.timestamp <= deadline) return false;
         if (raised >= goal) return false;
@@ -234,8 +236,7 @@ contract Campaign is ReentrancyGuard {
      * @dev 출금 가능 여부 확인
      */
     function canPayout() external view returns (bool) {
-        if (!initialized || paidOut) return false;
+        if (paidOut) return false;
         return raised >= goal;
     }
 }
-
