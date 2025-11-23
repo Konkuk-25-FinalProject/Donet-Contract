@@ -26,15 +26,19 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
 
     // 환불을 위한 기부자별 기부 금액 추적
     mapping(address => uint256) public contributions;
+    address[] private donors;                 // 기부자 목록 (배치 환불용)
+    mapping(address => bool) private donorRegistered;
+    uint256 public refundCursor;              // 다음 배치 환불 시작 인덱스
 
     // ========== 저장소 갭 (향후 업그레이드를 위한 공간 확보) ==========
-    uint256[42] private __gap;
+    uint256[39] private __gap;
 
     // ========== 이벤트 ==========
     event Donated(address indexed donor, uint256 amount, uint256 timestamp);
     event GoalReached(uint256 total, uint256 timestamp);
     event PaidOut(address indexed beneficiary, uint256 amount, uint256 platformFee, uint256 timestamp);
     event Refunded(address indexed donor, uint256 amount, uint256 timestamp);
+    event RefundBatchProcessed(uint256 processedCount, uint256 nextCursor, uint256 timestamp);
 
     // ========== 에러 정의 ==========
     error DeadlinePassed();
@@ -47,6 +51,8 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
     error ZeroAmount();
     error InvalidBeneficiary();
     error InvalidGoal();
+    error InvalidBatchSize();
+    error AllRefundsProcessed();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -94,6 +100,7 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
         if (deadline != 0 && block.timestamp > deadline) revert DeadlinePassed();
         if (paidOut) revert AlreadyPaidOut();
 
+        _registerDonor(msg.sender);
         contributions[msg.sender] += msg.value;
         raised += msg.value;
 
@@ -118,6 +125,7 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
         IERC20 token = IERC20(acceptedToken);
         token.safeTransferFrom(msg.sender, address(this), amount);
 
+        _registerDonor(msg.sender);
         contributions[msg.sender] += amount;
         raised += amount;
 
@@ -171,27 +179,34 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
      * @dev 마감 실패 시 기부자가 환불 요청 (Pull 패턴)
      */
     function refund() external nonReentrant {
-        if (paidOut) revert AlreadyPaidOut();
-        if (deadline == 0 || block.timestamp <= deadline) revert DeadlinePassed();
-        if (raised >= goal) revert GoalAlreadyReached();
+        _validateRefundWindow();
 
-        uint256 contribution = contributions[msg.sender];
-        if (contribution == 0) revert NoContribution();
+        bool refunded = _processRefund(msg.sender);
+        if (!refunded) revert NoContribution();
+    }
 
-        // 환불 전 상태 업데이트 (체크-이펙트-상호작용 패턴)
-        contributions[msg.sender] = 0;
-        raised -= contribution;
+    /**
+     * @dev 마감 실패 시 전체 기부자를 대상으로 배치 환불 처리
+     * @param batchSize 한 번에 처리할 최대 환불 건수
+     */
+    function refundAll(uint256 batchSize) external nonReentrant {
+        _validateRefundWindow();
+        if (batchSize == 0) revert InvalidBatchSize();
 
-        // 환불 수행
-        if (acceptedToken == address(0)) {
-            (bool success, ) = msg.sender.call{value: contribution}("");
-            if (!success) revert TransferFailed();
-        } else {
-            IERC20 token = IERC20(acceptedToken);
-            token.safeTransfer(msg.sender, contribution);
+        uint256 totalDonors = donors.length;
+        if (refundCursor >= totalDonors) revert AllRefundsProcessed();
+
+        uint256 processed;
+        while (refundCursor < totalDonors && processed < batchSize) {
+            address donor = donors[refundCursor];
+            refundCursor++;
+
+            if (_processRefund(donor)) {
+                processed++;
+            }
         }
 
-        emit Refunded(msg.sender, contribution, block.timestamp);
+        emit RefundBatchProcessed(processed, refundCursor, block.timestamp);
     }
 
     // ========== 조회 함수 ==========
@@ -238,5 +253,44 @@ contract Campaign is Initializable, ReentrancyGuardUpgradeable {
     function canPayout() external view returns (bool) {
         if (paidOut) return false;
         return raised >= goal;
+    }
+
+    // ========== 내부 유틸리티 ==========
+    function _registerDonor(address donor) internal {
+        if (!donorRegistered[donor]) {
+            donorRegistered[donor] = true;
+            donors.push(donor);
+        }
+    }
+
+    function _validateRefundWindow() internal view {
+        if (paidOut) revert AlreadyPaidOut();
+        if (deadline == 0 || block.timestamp <= deadline) revert DeadlinePassed();
+        if (raised >= goal) revert GoalAlreadyReached();
+    }
+
+    function _processRefund(address donor) internal returns (bool) {
+        uint256 contribution = contributions[donor];
+        if (contribution == 0) {
+            return false;
+        }
+
+        contributions[donor] = 0;
+        raised -= contribution;
+
+        _transferRefund(donor, contribution);
+
+        emit Refunded(donor, contribution, block.timestamp);
+        return true;
+    }
+
+    function _transferRefund(address to, uint256 amount) internal {
+        if (acceptedToken == address(0)) {
+            (bool success, ) = to.call{value: amount}("");
+            if (!success) revert TransferFailed();
+        } else {
+            IERC20 token = IERC20(acceptedToken);
+            token.safeTransfer(to, amount);
+        }
     }
 }
