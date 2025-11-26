@@ -31,15 +31,22 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     
     // 수혜자별 캠페인 목록
     mapping(address => address[]) public campaignsByBeneficiary;
+    
+    // 캠페인 생성자별 캠페인 목록 (누가 생성했는지 추적)
+    mapping(address => address[]) public campaignsByCreator;
+    
+    // 캠페인 주소 → 생성자 주소 매핑
+    mapping(address => address) public campaignCreator;
 
     // ========== 저장소 갭 (향후 업그레이드를 위한 공간 확보) ==========
-    uint256[44] private __gap;
+    uint256[42] private __gap;
 
     // ========== 이벤트 ==========
     event CampaignCreated(
         uint256 indexed campaignId,
         address indexed campaignAddress,
         address indexed beneficiary,
+        address creator,
         uint256 goal,
         uint256 deadline,
         address acceptedToken,
@@ -90,13 +97,14 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
 
     // ========== 캠페인 생성 ==========
     /**
-     * @dev 새로운 캠페인 생성 (백엔드에서 호출)
+     * @dev 새로운 캠페인 생성 (누구나 호출 가능)
      * @param campaignId 백엔드 DB의 캠페인 ID
      * @param beneficiary 수혜자 주소
      * @param goal 목표 금액
      * @param deadline 마감 시간 (0이면 무기한)
      * @param acceptedToken 허용 토큰 주소 (address(0)이면 ETH)
      * @return campaignAddress 생성된 캠페인 주소
+     * @notice 일반 사용자도 캠페인을 생성할 수 있습니다
      */
     function createCampaign(
         uint256 campaignId,
@@ -104,7 +112,7 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         uint256 goal,
         uint256 deadline,
         address acceptedToken
-    ) external onlyOwner returns (address campaignAddress) {
+    ) external returns (address campaignAddress) {
         // 토큰 허용 여부 확인
         if (!allowedTokens[acceptedToken]) revert TokenNotAllowed();
         
@@ -128,11 +136,16 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         campaigns.push(campaignAddress);
         campaignById[campaignId] = campaignAddress;
         campaignsByBeneficiary[beneficiary].push(campaignAddress);
+        
+        // 생성자 정보 저장
+        campaignsByCreator[msg.sender].push(campaignAddress);
+        campaignCreator[campaignAddress] = msg.sender;
 
         emit CampaignCreated(
             campaignId,
             campaignAddress,
             beneficiary,
+            msg.sender,
             goal,
             deadline,
             acceptedToken,
@@ -264,6 +277,22 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     /**
+     * @dev 특정 생성자가 만든 캠페인 목록 조회
+     * @param creator 생성자 주소
+     */
+    function getCampaignsByCreator(address creator) external view returns (address[] memory) {
+        return campaignsByCreator[creator];
+    }
+
+    /**
+     * @dev 특정 생성자가 만든 캠페인 수 조회
+     * @param creator 생성자 주소
+     */
+    function getCampaignCountByCreator(address creator) external view returns (uint256) {
+        return campaignsByCreator[creator].length;
+    }
+
+    /**
      * @dev 캠페인 ID로 캠페인 주소 조회
      * @param campaignId 백엔드 DB의 캠페인 ID
      */
@@ -305,6 +334,6 @@ contract CampaignFactory is Initializable, OwnableUpgradeable, UUPSUpgradeable {
      * @dev 버전 정보 조회 (업그레이드 추적용)
      */
     function version() external pure returns (string memory) {
-        return "1.0.0";
+        return "1.1.0";
     }
 }
